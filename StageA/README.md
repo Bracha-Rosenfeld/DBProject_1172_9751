@@ -15,7 +15,7 @@
 ## 2. אפיון מסכים (UI/UX)
 אפיון המערכת בוצע בגישת Top-Down תוך שימוש ב-Google AI Studio ליצירת ממשק המשתמש (HTML/Tailwind), המציג את תזרים העבודה המרכזי במערכת.
 
-🔗 **[לצפייה באפיון המערכת האינטראקטיבי לחצו כאן](https://bracha-rosenfeld.github.io/DBProject/index.html)**
+🔗 **[לצפייה באפיון המערכת האינטראקטיבי לחצו כאן](https://bracha-rosenfeld.github.io/DBProject_1172_9751/StageA/index.html)**
 
 **מסכי המערכת:**
 1.  **Inventory Dashboard:** תצוגת מחוונים למעקב אחר מלאי לפי קבוצות דם, רכיבים והתראות תפוגה דחופות.
