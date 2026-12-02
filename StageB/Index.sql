@@ -49,7 +49,7 @@ CREATE INDEX idx_blood_inventory_available_expiration
 ANALYZE dispense_log;
 ANALYZE blood_inventory;
 
--- After-index measurements: run the same queries and compare their plans,
+-- After-index measurements: run the same queries and compare their plans, 
 -- Execution Time, and shared buffer reads/hits with the baseline above.
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT COUNT(*)
