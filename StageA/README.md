@@ -395,9 +395,9 @@ WHERE status = 'Available'
   );
 ```
 **לפני העדכון:**
-![לפני עדכון 1](StageB/screenshots/u1_before.png)
+![לפני עדכון 1](/StageB/screenshots/u1_before.png)
 **הרצה ואחרי העדכון:**
-![אחרי עדכון 1](StageB/screenshots/u1_after.png)
+![אחרי עדכון 1](/StageB/screenshots/u1_after.png)
 
 #### עדכון 2: סנכרון תאריך התרומה האחרונה של תורמים (`last_donation_date`)
 השאילתה מעדכנת בטבלת התורמים את תאריך התרומה האחרונה לפי התאריך העדכני ביותר של אותו תורם בטבלת `blood_inventory`, לצורך בקרת זכאות לתרומה הבאה.
@@ -413,9 +413,9 @@ WHERE d.donor_id = sub.donor_id
   AND (d.last_donation_date IS NULL OR d.last_donation_date < sub.max_date);
 ```
 **לפני העדכון:**
-![לפני עדכון 2](StageB/screenshots/u2_before.png)
+![לפני עדכון 2](/StageB/screenshots/u2_before.png)
 **הרצה ואחרי העדכון:**
-![אחרי עדכון 2](StageB/screenshots/u2_after.png)
+![אחרי עדכון 2](/StageB/screenshots/u2_after.png)
 
 #### עדכון 3: העלאת דחיפות בקשות `Urgent` שמתעכבות ל-`Stat`
 השאילתה מעלה לדרגת `Stat` בקשות בדרגת `Urgent` שממתינות לניפוק יותר מ-3 ימים ועדיין לא טופלו (אינן מופיעות ב-`dispense_log`).
@@ -431,9 +431,9 @@ WHERE urgency_level = 'Urgent'
   );
 ```
 **לפני העדכון:**
-![לפני עדכון 3](StageB/screenshots/u3_before.png)
+![לפני עדכון 3](/StageB/screenshots/u3_before.png)
 **הרצה ואחרי העדכון:**
-![אחרי עדכון 3](StageB/screenshots/u3_after.png)
+![אחרי עדכון 3](/StageB/screenshots/u3_after.png)
 
 ---
 
@@ -452,9 +452,9 @@ WHERE urgency_level = 'Routine'
   );
 ```
 **לפני המחיקה:**
-![לפני מחיקה 1](StageB/screenshots/d1_before.png)
+![לפני מחיקה 1](/StageB/screenshots/d1_before.png)
 **הרצה ואחרי המחיקה:**
-![אחרי מחיקה 1](StageB/screenshots/d1_after.png)
+![אחרי מחיקה 1](/StageB/screenshots/d1_after.png)
 
 #### מחיקה 2: פינוי מנות פגות תוקף (`Expired`) ישנות מהמלאי הפעיל
 השאילתה מוחקת מטבלת המלאי מנות בסטטוס `Expired` שתאריך התפוגה שלהן עבר לפני יותר מחצי שנה ולא נופקו מעולם.
@@ -469,9 +469,9 @@ WHERE status = 'Expired'
   );
 ```
 **לפני המחיקה:**
-![לפני מחיקה 2](StageB/screenshots/d2_before.png)
+![לפני מחיקה 2](/StageB/screenshots/d2_before.png)
 **הרצה ואחרי המחיקה:**
-![אחרי מחיקה 2](StageB/screenshots/d2_after.png)
+![אחרי מחיקה 2](/StageB/screenshots/d2_after.png)
 
 #### מחיקה 3: ניקוי בקשות חירום (`Stat` / `Emergency`) ישנות שנתקעו בתור
 השאילתה מוחקת בקשות חירום שלא טופלו מעל 3 ימים (ולכן אינן רלוונטיות עוד או בוטלו), כדי לשמור על תור התראות נקי ומדויק במסך הניפוק.
@@ -484,6 +484,139 @@ WHERE br.urgency_level IN ('Stat', 'Emergency')
   );
 ```
 **לפני המחיקה:**
-![לפני מחיקה 3](StageB/screenshots/d3_before.png)
+![לפני מחיקה 3](/StageB/screenshots/d3_before.png)
 **הרצה ואחרי המחיקה:**
-![אחרי מחיקה 3](StageB/screenshots/d3_after.png)
+![אחרי מחיקה 3](/StageB/screenshots/d3_after.png)
+
+---
+
+## 6. אינדקסים ושיפור ביצועים (Indexes)
+
+לצורך אופטימיזציה של ביצועי המערכת על טבלאות הטרנזקציות והמלאי הגדולות (המכילות מעל 20,000 רשומות), הוספנו 3 אינדקסים על עמודות המשתתפות בתדירות גבוהה בתנאי סינון (`WHERE`) ומיון (`ORDER BY`). בדקנו את תוכנית הביצוע (`EXPLAIN ANALYZE`) לפני ואחרי יצירת כל אינדקס:
+
+### אינדקס 1: אינדקס על מזהה בקשה (`request_id`) בטבלת `dispense_log`
+* **מוטיבציה ותועלת:** יומן הניפוקים מקשר בין מנות דם לבקשות. חיפוש מהיר לפי `request_id` חיוני כדי לבדוק בזמן אמת כמה מנות כבר נופקו עבור בקשה מסוימת מבלי לסרוק את כל הטבלה.
+* **ניתוח תוצאות:** לפני האינדקס המנוע ביצע סריקה סדרתית מלאה (`Seq Scan`), קרא 167 בלוקים מהזיכרון וסינן החוצה 19,968 שורות (זמן ריצה: `1.627 ms`)[cite: 16]. לאחר יצירת האינדקס, המנוע עבר ל-`Index Only Scan` (ללא גישה לטבלה עצמה - `Heap Fetches: 0`), קרא בלוק בודד (`shared hit=1`) וזמן הריצה צנח ל-**`0.528 ms`** (שיפור של פי 3)[cite: 20].
+
+```sql
+CREATE INDEX idx_dispense_request_id ON dispense_log (request_id);
+```
+**לפני הוספת האינדקס:**
+<img src="../StageB/screenshots/idx1_before.png" width="600" />
+
+**אחרי הוספת האינדקס:**
+<img src="../StageB/screenshots/idx1_after.png" width="600" />
+
+---
+
+### אינדקס 2: אינדקס על מק"ט מנת דם (`unit_id`) בטבלת `dispense_log`
+* **מוטיבציה ותועלת:** בדיקה מיידית האם מנת דם פיזית (`unit_id`) כבר נופקה בעבר (למניעת כפילויות ניפוק ולווידוא סטטוס המנה).
+* **ניתוח תוצאות:** לפני הוספת האינדקס התבצעה סריקה מלאה (`Seq Scan`) על כל טבלת הניפוקים בזמן ריצה של **`117.997 ms`**[cite: 18]. לאחר הוספת האינדקס, המנוע השתמש ב-`Index Only Scan` עם גישה לבלוק זיכרון בודד, וזמן הריצה ירד ל-**`2.597 ms`** בלבד (שיפור של מעל 97%!)[cite: 21].
+
+```sql
+CREATE INDEX idx_dispense_unit_id ON dispense_log (unit_id);
+```
+**לפני הוספת האינדקס:**
+<img src="../StageB/screenshots/idx2_before.png" width="600" />
+
+**אחרי הוספת האינדקס:**
+<img src="../StageB/screenshots/idx2_after.png" width="600" />
+
+---
+
+### אינדקס 3: אינדקס על תאריך תפוגה (`expiration_date`) בטבלת `blood_inventory`
+* **מוטיבציה ותועלת:** מסך הדאשבורד מריץ באופן שוטף שאילתות לאיתור מנות דם זמינות שפגות תוקף בימים הקרובים וממיין אותן לפי דחיפות.
+* **ניתוח תוצאות:** לפני האינדקס התבצעה סריקה מלאה של טבלת המלאי (`Seq Scan`, קריאת 282 בלוקים וסינון 19,945 שורות) ולאחריה מיון בזיכרון (`Sort Method: quicksort`), בזמן ריצה של **`7.812 ms`**[cite: 17]. לאחר יצירת האינדקס, המנוע ביצע `Index Scan` ישירות על טווח התאריכים הממוין (חסך לחלוטין את שלב ה-Sort!), וזמן הריצה ירד ל-**`2.920 ms`**[cite: 22].
+
+```sql
+CREATE INDEX idx_blood_inventory_expiry ON blood_inventory (expiration_date);
+```
+**לפני הוספת האינדקס:**
+<img src="../StageB/screenshots/idx3_before.png" width="600" />
+
+**אחרי הוספת האינדקס:**
+<img src="../StageB/screenshots/idx3_after.png" width="600" />
+
+---
+
+## 7. טרנזקציות (ROLLBACK & COMMIT)
+
+### א. הדגמת ביטול שינויים (ROLLBACK)
+ביצוע עדכון למספר הטלפון של מחלקה בתוך טרנזקציה (`BEGIN`), בדיקת השינוי הזמני, ולאחר מכן ביטולו באמצעות `ROLLBACK` והחזרת מסד הנתונים למצבו המקורי.
+```sql
+BEGIN;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+UPDATE wards SET contact_phone = '000-0000000' WHERE ward_id = 1;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+ROLLBACK;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+```
+**1. לפני העדכון:**
+<img src="../StageB/screenshots/rb_1_before.png" width="500" />
+
+**2. לאחר העדכון (לפני ROLLBACK):**
+<img src="../StageB/screenshots/rb_2_updated.png" width="500" />
+
+**3. לאחר פקודת ROLLBACK (הנתונים חזרו לקדמותם):**
+<img src="../StageB/screenshots/rb_3_after.png" width="500" />
+
+---
+
+### ב. הדגמת שמירת שינויים (COMMIT)
+ביצוע עדכון בתוך טרנזקציה ושמירתו הקבועה במסד הנתונים באמצעות פקודת `COMMIT`.
+```sql
+BEGIN;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+UPDATE wards SET contact_phone = '04-8889999' WHERE ward_id = 1;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+COMMIT;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+```
+**1. לפני העדכון:**
+<img src="../StageB/screenshots/cm_1_before.png" width="500" />
+
+**2. לאחר העדכון (לפני COMMIT):**
+<img src="../StageB/screenshots/cm_2_updated.png" width="500" />
+
+**3. לאחר פקודת COMMIT (השינוי נשמר קבוע):**
+<img src="../StageB/screenshots/cm_3_after.png" width="500" />
+
+---
+
+## 8. אילוצים (Constraints)
+
+לצורך שמירה על שלמות הנתונים ואכיפת חוקים עסקיים ברמת מסד הנתונים, הוספנו 3 אילוצי בדיקה (`CHECK`) חדשים ובדקנו כל אחד מהם באמצעות ניסיון הכנסת רשומה שגויה (`INSERT`):
+
+### אילוץ 1: תאריך תפוגה מאוחר מתאריך האיסוף (`blood_inventory`)
+* **מוטיבציה ותועלת:** מניעת הזנת מנות דם שתוקפן פג עוד לפני שנאספו, ושמירה על אמינות לוגית של חיי המדף במלאי.
+```sql
+ALTER TABLE blood_inventory
+ADD CONSTRAINT chk_expiry_after_collection
+CHECK (expiration_date > collection_date);
+```
+**ניסיון הכנסת נתון שגוי והודעת השגיאה שהתקבלה:**
+<img src="../StageB/screenshots/chk1_err.png" width="600" />
+
+---
+
+### אילוץ 2: כמות מנות חיובית בבקשת דם (`blood_requests`)
+* **מוטיבציה ותועלת:** מניעת פתיחת בקשות דם עם כמות 0 או כמות שלילית שתשבש את חישובי המלאי והביקוש במחלקות.
+```sql
+ALTER TABLE blood_requests
+ADD CONSTRAINT chk_positive_quantity
+CHECK (quantity > 0);
+```
+**ניסיון הכנסת נתון שגוי והודעת השגיאה שהתקבלה:**
+<img src="../StageB/screenshots/chk2_err.png" width="600" />
+
+---
+
+### אילוץ 3: תקינות ערך גורם Rh (`donor`)
+* **מוטיבציה ותועלת:** הבטחת שלמות הנתונים הרפואיים של התורמים כך שניתן יהיה להזין רק `+` או `-` ללא תווים שגויים.
+```sql
+ALTER TABLE donor
+ADD CONSTRAINT chk_valid_rh_factor
+CHECK (rh_factor IN ('+', '-'));
+```
+**ניסיון הכנסת נתון שגוי והודעת השגיאה שהתקבלה:**
+<img src="../StageB/screenshots/chk3_err.png" width="600" />
