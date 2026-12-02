@@ -111,3 +111,512 @@
 
 ![תרשים ERD](ERD.png)
 ![תרשים DSD](DSD.png)
+
+## 5. שאילתות
+
+### א. שאילתות SELECT כפולות (כולל השוואת יעילות)
+
+#### שאילתה 1: פירוט ניפוקי דם דחופים (`Stat`) לפי שנה וחודש
+השאילתה מציגה פירוט מלא של כל מנות הדם שנופקו עבור בקשות דחופות (`Stat`) – כולל שנת וחודש הניפוק, שם המחלקה, שם המטופל, מזהה המנה, סוג הרכיב ושם איש הצוות שאישר את הניפוק.
+
+**צורה א' – שימוש ב-`JOIN` ישיר:**
+```sql
+SELECT 
+    EXTRACT(YEAR FROM dl.dispense_date) AS dispense_year,
+    EXTRACT(MONTH FROM dl.dispense_date) AS dispense_month,
+    w.ward_name,
+    br.patient_name,
+    bi.unit_id,
+    bi.component_type,
+    s.first_name || ' ' || s.last_name AS staff_name
+FROM dispense_log dl
+JOIN blood_requests br ON dl.request_id = br.request_id
+JOIN wards w ON br.ward_id = w.ward_id
+JOIN blood_inventory bi ON dl.unit_id = bi.unit_id
+JOIN staff s ON dl.staff_id = s.staff_id
+WHERE br.urgency_level = 'Stat'
+ORDER BY dispense_year DESC, dispense_month DESC;
+```
+![הרצה ותוצאה שאילתה 1א](/StageB/screenshots/q1_a.png)
+
+**צורה ב' – שימוש בתת-שאילתה עם `IN`:**
+```sql
+SELECT 
+    EXTRACT(YEAR FROM dl.dispense_date) AS dispense_year,
+    EXTRACT(MONTH FROM dl.dispense_date) AS dispense_month,
+    w.ward_name,
+    br.patient_name,
+    bi.unit_id,
+    bi.component_type,
+    s.first_name || ' ' || s.last_name AS staff_name
+FROM dispense_log dl
+JOIN blood_requests br ON dl.request_id = br.request_id
+JOIN wards w ON br.ward_id = w.ward_id
+JOIN blood_inventory bi ON dl.unit_id = bi.unit_id
+JOIN staff s ON dl.staff_id = s.staff_id
+WHERE dl.request_id IN (
+    SELECT request_id 
+    FROM blood_requests 
+    WHERE urgency_level = 'Stat'
+)
+ORDER BY dispense_year DESC, dispense_month DESC;
+```
+![הרצה ותוצאה שאילתה 1ב](/StageB/screenshots/q1_b.png)
+
+**השוואת יעילות:**
+צורה א' (`JOIN` ישיר) יעילה וקריאה יותר, שכן טבלת `blood_requests` כבר מחוברת לשאילתה והסינון מתבצע ישירות עליה. בצורה ב' מתבצעת גישה נוספת (תת-שאילתה) לאותה טבלה (`blood_requests`) לצורך סינון ה-`IN`, מה שמוסיף תקורה מיותרת לתוכנית הביצוע.
+
+---
+
+#### שאילתה 2: תורמים שתרמו מנות שכבר נופקו בפועל למחלקות
+השאילתה מאתרת את כל התורמים שתרמו מנות דם שכבר נופקו למחלקות (מופיעות ביומן הניפוקים), כולל סוג הדם המלא שלהם ופירוק תאריך התרומה האחרונה לשנה וחודש.
+
+**צורה א' – שימוש ב-`EXISTS`:**
+```sql
+SELECT 
+    d.donor_id,
+    d.first_name || ' ' || d.last_name AS donor_name,
+    d.blood_type || d.rh_factor AS full_blood_type,
+    EXTRACT(YEAR FROM d.last_donation_date) AS last_year,
+    EXTRACT(MONTH FROM d.last_donation_date) AS last_month
+FROM donor d
+WHERE EXISTS (
+    SELECT 1
+    FROM blood_inventory bi
+    JOIN dispense_log dl ON bi.unit_id = dl.unit_id
+    WHERE bi.donor_id = d.donor_id
+)
+ORDER BY last_year DESC, last_month DESC;
+```
+![הרצה ותוצאה שאילתה 2א](/StageB/screenshots/q2_a.png)
+
+**צורה ב' – שימוש ב-`DISTINCT` ו-`JOIN`:**
+```sql
+SELECT DISTINCT
+    d.donor_id,
+    d.first_name || ' ' || d.last_name AS donor_name,
+    d.blood_type || d.rh_factor AS full_blood_type,
+    EXTRACT(YEAR FROM d.last_donation_date) AS last_year,
+    EXTRACT(MONTH FROM d.last_donation_date) AS last_month
+FROM donor d
+JOIN blood_inventory bi ON d.donor_id = bi.donor_id
+JOIN dispense_log dl ON bi.unit_id = dl.unit_id
+ORDER BY last_year DESC, last_month DESC;
+```
+![הרצה ותוצאה שאילתה 2ב](/StageB/screenshots/q2_b.png)
+
+**השוואת יעילות:**
+צורה א' (`EXISTS`) יעילה יותר מכיוון שהיא פועלת בשיטת *Semi-Join* ועוצרת מיד ברגע שנמצאת מנה אחת שנופקה עבור התורם. לעומת זאת, צורה ב' (`JOIN` + `DISTINCT`) מכפילה תחילה את כל שורות התורם כמספר המנות שתרם ונופקו, ורק לאחר מכן מבצעת פעולת `HashAggregate` / `Sort` יקרה כדי להסיר את הכפילויות.
+
+---
+
+#### שאילתה 3: בקשות דם פתוחות שטרם נופקה עבורן מנה
+השאילתה מאתרת בקשות דם שממתינות לטיפול בתור העבודה של מסך הניפוק (אין להן עדיין רשומה ב-`dispense_log`), וממיינת אותן מהישנה לחדשה.
+
+**צורה א' – שימוש ב-`LEFT JOIN` ו-`IS NULL`:**
+```sql
+SELECT 
+    br.request_id,
+    w.ward_name,
+    br.patient_name,
+    br.requested_blood_type || br.requested_rh AS needed_type,
+    br.urgency_level,
+    EXTRACT(DAY FROM br.requested_date) AS req_day,
+    EXTRACT(MONTH FROM br.requested_date) AS req_month
+FROM blood_requests br
+JOIN wards w ON br.ward_id = w.ward_id
+LEFT JOIN dispense_log dl ON br.request_id = dl.request_id
+WHERE dl.dispense_id IS NULL
+ORDER BY br.requested_date ASC;
+```
+![הרצה ותוצאה שאילתה 3א](/StageB/screenshots/q3_a.png)
+
+**צורה ב' – שימוש ב-`NOT EXISTS`:**
+```sql
+SELECT 
+    br.request_id,
+    w.ward_name,
+    br.patient_name,
+    br.requested_blood_type || br.requested_rh AS needed_type,
+    br.urgency_level,
+    EXTRACT(DAY FROM br.requested_date) AS req_day,
+    EXTRACT(MONTH FROM br.requested_date) AS req_month
+FROM blood_requests br
+JOIN wards w ON br.ward_id = w.ward_id
+WHERE NOT EXISTS (
+    SELECT 1 
+    FROM dispense_log dl 
+    WHERE dl.request_id = br.request_id
+)
+ORDER BY br.requested_date ASC;
+```
+![הרצה ותוצאה שאילתה 3ב](/StageB/screenshots/q3_b.png)
+
+**השוואת יעילות:**
+צורה ב' (`NOT EXISTS`) נחשבת יעילה ומדויקת יותר למציאת חוסר התאמה (*Anti-Join*), מכיוון שהמנוע מפסיק לסרוק עבור בקשה מסוימת ברגע שנמצא ניפוק אחד עבורה. בצורה א' (`LEFT JOIN`), המנוע נדרש לצרף את השורות ורק בשלב ה-`WHERE` לסנן את ערכי ה-`NULL` (אף שבאופטימייזר של PostgreSQL שתי הצורות עשויות לקבל תוכנית דומה).
+
+---
+
+#### שאילתה 4: מנות זמינות עם רמת המוגלובין גבוהה מהממוצע של אותו רכיב
+השאילתה מאתרת מנות דם זמינות במלאי שרמת ההמוגלובין שלהן גבוהה מממוצע ההמוגלובין של כלל המנות מאותו סוג רכיב (`component_type`).
+
+**צורה א' – תת-שאילתה מתואמת ב-`WHERE`:**
+```sql
+SELECT 
+    bi.unit_id,
+    bi.component_type,
+    d.blood_type || d.rh_factor AS blood_group,
+    bi.hemoglobin,
+    bi.expiration_date
+FROM blood_inventory bi
+JOIN donor d ON bi.donor_id = d.donor_id
+WHERE bi.status = 'Available'
+  AND bi.hemoglobin > (
+      SELECT AVG(bi2.hemoglobin)
+      FROM blood_inventory bi2
+      WHERE bi2.component_type = bi.component_type
+  )
+ORDER BY bi.hemoglobin DESC;
+```
+![הרצה ותוצאה שאילתה 4א](/StageB/screenshots/q4_a.png)
+
+**צורה ב' – `JOIN` לטבלה נגזרת עם `GROUP BY`:**
+```sql
+SELECT 
+    bi.unit_id,
+    bi.component_type,
+    d.blood_type || d.rh_factor AS blood_group,
+    bi.hemoglobin,
+    bi.expiration_date
+FROM blood_inventory bi
+JOIN donor d ON bi.donor_id = d.donor_id
+JOIN (
+    SELECT component_type, AVG(hemoglobin) AS avg_hb
+    FROM blood_inventory
+    GROUP BY component_type
+) avg_tbl ON bi.component_type = avg_tbl.component_type
+WHERE bi.status = 'Available'
+  AND bi.hemoglobin > avg_tbl.avg_hb
+ORDER BY bi.hemoglobin DESC;
+```
+![הרצה ותוצאה שאילתה 4ב](/StageB/screenshots/q4_b.png)
+
+**השוואת יעילות:**
+צורה ב' (`JOIN` עם `GROUP BY`) יעילה משמעותית, מכיוון שהיא מחשבת את ממוצע ההמוגלובין לכל סוג רכיב **פעם אחת בלבד** ולאחר מכן מצרפת את התוצאה לטבלת המלאי. בצורה א' (תת-שאילתה מתואמת), חישוב הממוצע עלול להתבצע מחדש עבור כל שורה בטבלת המלאי, מה שמאט מאוד את הריצה בטבלאות גדולות.
+
+---
+
+### ב. 4 שאילתות SELECT נוספות
+
+#### שאילתה 5: סיכום מלאי זמין לפי קבוצת דם ורכיב (לדאשבורד)
+השאילתה מסכמת את כמות המנות הזמינות במלאי, ממוצע ההמוגלובין ותאריך התפוגה הקרוב ביותר עבור כל קבוצת דם וסוג רכיב, ממוינות מהמלאי הנמוך ביותר לזיהוי מהיר של מחסורים.
+```sql
+SELECT 
+    d.blood_type || d.rh_factor AS blood_group,
+    bi.component_type,
+    COUNT(bi.unit_id) AS available_units,
+    ROUND(AVG(bi.hemoglobin), 2) AS avg_hemoglobin,
+    MIN(bi.expiration_date) AS earliest_expiry
+FROM blood_inventory bi
+JOIN donor d ON bi.donor_id = d.donor_id
+WHERE bi.status = 'Available'
+GROUP BY d.blood_type, d.rh_factor, bi.component_type
+ORDER BY available_units ASC;
+```
+![הרצה ותוצאה שאילתה 5](/StageB/screenshots/q5.png)
+
+#### שאילתה 6: התראות תפוגה – מנות זמינות שפגות תוקף בתוך 7 ימים
+השאילתה מציגה את כלל המנות הזמינות שתוקפן יפוג בשבוע הקרוב ומחשבת כמה ימים נותרו לכל מנה, כדי לתעדף אותן לניפוק לפני השמדה.
+```sql
+SELECT 
+    bi.unit_id,
+    d.blood_type || d.rh_factor AS blood_group,
+    bi.component_type,
+    bi.collection_date,
+    bi.expiration_date,
+    (bi.expiration_date - CURRENT_DATE) AS days_left
+FROM blood_inventory bi
+JOIN donor d ON bi.donor_id = d.donor_id
+WHERE bi.status = 'Available'
+  AND bi.expiration_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '7 days'
+ORDER BY days_left ASC;
+```
+![הרצה ותוצאה שאילתה 6](/StageB/screenshots/q6.png)
+
+#### שאילתה 7: עומס עבודה חודשי של צוות בנק הדם
+השאילתה מחשבת את כמות הניפוקים שביצע כל איש צוות בכל חודש ושנה, ומציגה רק עובדים שביצעו 5 ניפוקים ומעלה באותו חודש.
+```sql
+SELECT 
+    s.staff_id,
+    s.first_name || ' ' || s.last_name AS staff_name,
+    s.role_title,
+    EXTRACT(YEAR FROM dl.dispense_date) AS year,
+    EXTRACT(MONTH FROM dl.dispense_date) AS month,
+    COUNT(dl.dispense_id) AS total_dispenses
+FROM staff s
+JOIN dispense_log dl ON s.staff_id = dl.staff_id
+GROUP BY s.staff_id, s.first_name, s.last_name, s.role_title, year, month
+HAVING COUNT(dl.dispense_id) >= 5
+ORDER BY year DESC, month DESC, total_dispenses DESC;
+```
+![הרצה ותוצאה שאילתה 7](/StageB/screenshots/q7.png)
+
+#### שאילתה 8: דירוג מחלקות לפי צריכת דם וכמות בקשות דחופות
+השאילתה מדרגת את מחלקות בית החולים לפי סך מנות הדם שהזמינו, כולל ספירת סך הבקשות וכמות הבקשות הדחופות (`Stat`) של כל מחלקה.
+```sql
+SELECT 
+    w.ward_id,
+    w.ward_name,
+    COUNT(br.request_id) AS total_requests,
+    SUM(br.quantity) AS total_units_requested,
+    SUM(CASE WHEN br.urgency_level = 'Stat' THEN 1 ELSE 0 END) AS Stat_requests
+FROM wards w
+JOIN blood_requests br ON w.ward_id = br.ward_id
+GROUP BY w.ward_id, w.ward_name
+ORDER BY total_units_requested DESC;
+```
+![הרצה ותוצאה שאילתה 8](/StageB/screenshots/q8.png)
+
+---
+
+### ג. שאילתות UPDATE
+
+#### עדכון 1: סימון אוטומטי של מנות שפג תוקפן כ-`Expired`
+השאילתה מעדכנת לסטטוס `Expired` את כל המנות שנותרו בסטטוס `Available` למרות שתאריך התפוגה שלהן עבר והן לא נופקו למטופל.
+```sql
+UPDATE blood_inventory
+SET status = 'Expired'
+WHERE status = 'Available'
+  AND expiration_date < CURRENT_DATE
+  AND NOT EXISTS (
+      SELECT 1
+      FROM dispense_log dl
+      WHERE dl.unit_id = blood_inventory.unit_id
+  );
+```
+**לפני העדכון:**
+![לפני עדכון 1](/StageB/screenshots/u1_before.png)
+**הרצה ואחרי העדכון:**
+![אחרי עדכון 1](/StageB/screenshots/u1_after.png)
+
+#### עדכון 2: סנכרון תאריך התרומה האחרונה של תורמים (`last_donation_date`)
+השאילתה מעדכנת בטבלת התורמים את תאריך התרומה האחרונה לפי התאריך העדכני ביותר של אותו תורם בטבלת `blood_inventory`, לצורך בקרת זכאות לתרומה הבאה.
+```sql
+UPDATE donor d
+SET last_donation_date = sub.max_date
+FROM (
+    SELECT donor_id, MAX(collection_date) AS max_date
+    FROM blood_inventory
+    GROUP BY donor_id
+) sub
+WHERE d.donor_id = sub.donor_id
+  AND (d.last_donation_date IS NULL OR d.last_donation_date < sub.max_date);
+```
+**לפני העדכון:**
+![לפני עדכון 2](/StageB/screenshots/u2_before.png)
+**הרצה ואחרי העדכון:**
+![אחרי עדכון 2](/StageB/screenshots/u2_after.png)
+
+#### עדכון 3: העלאת דחיפות בקשות `Urgent` שמתעכבות ל-`Stat`
+השאילתה מעלה לדרגת `Stat` בקשות בדרגת `Urgent` שממתינות לניפוק יותר מ-3 ימים ועדיין לא טופלו (אינן מופיעות ב-`dispense_log`).
+```sql
+UPDATE blood_requests
+SET urgency_level = 'Stat'
+WHERE urgency_level = 'Urgent'
+  AND requested_date < CURRENT_DATE - INTERVAL '3 days'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM dispense_log dl
+      WHERE dl.request_id = blood_requests.request_id
+  );
+```
+**לפני העדכון:**
+![לפני עדכון 3](/StageB/screenshots/u3_before.png)
+**הרצה ואחרי העדכון:**
+![אחרי עדכון 3](/StageB/screenshots/u3_after.png)
+
+---
+
+### ד. שאילתות DELETE
+
+#### מחיקה 1: ניקוי בקשות שגרתיות (`Routine`) ישנות שלא מומשו מעל שנה
+השאילתה מוחקת מתור העבודה בקשות שגרתיות שנפתחו לפני יותר משנה ומעולם לא נופקה להן מנת דם.
+```sql
+DELETE FROM blood_requests
+WHERE urgency_level = 'Routine'
+  AND requested_date < CURRENT_DATE - INTERVAL '1 year'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM dispense_log dl
+      WHERE dl.request_id = blood_requests.request_id
+  );
+```
+**לפני המחיקה:**
+![לפני מחיקה 1](/StageB/screenshots/d1_before.png)
+**הרצה ואחרי המחיקה:**
+![אחרי מחיקה 1](/StageB/screenshots/d1_after.png)
+
+#### מחיקה 2: פינוי מנות פגות תוקף (`Expired`) ישנות מהמלאי הפעיל
+השאילתה מוחקת מטבלת המלאי מנות בסטטוס `Expired` שתאריך התפוגה שלהן עבר לפני יותר מחצי שנה ולא נופקו מעולם.
+```sql
+DELETE FROM blood_inventory
+WHERE status = 'Expired'
+  AND expiration_date < CURRENT_DATE - INTERVAL '6 months'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM dispense_log dl
+      WHERE dl.unit_id = blood_inventory.unit_id
+  );
+```
+**לפני המחיקה:**
+![לפני מחיקה 2](/StageB/screenshots/d2_before.png)
+**הרצה ואחרי המחיקה:**
+![אחרי מחיקה 2](/StageB/screenshots/d2_after.png)
+
+#### מחיקה 3: ניקוי בקשות חירום (`Stat` / `Emergency`) ישנות שנתקעו בתור
+השאילתה מוחקת בקשות חירום שלא טופלו מעל 3 ימים (ולכן אינן רלוונטיות עוד או בוטלו), כדי לשמור על תור התראות נקי ומדויק במסך הניפוק.
+```sql
+DELETE FROM blood_requests br
+WHERE br.urgency_level IN ('Stat', 'Emergency')
+  AND br.requested_date < CURRENT_DATE - INTERVAL '3 days'
+  AND NOT EXISTS (
+      SELECT 1 FROM dispense_log dl WHERE dl.request_id = br.request_id
+  );
+```
+**לפני המחיקה:**
+![לפני מחיקה 3](/StageB/screenshots/d3_before.png)
+**הרצה ואחרי המחיקה:**
+![אחרי מחיקה 3](/StageB/screenshots/d3_after.png)
+
+---
+
+## 6. אינדקסים ושיפור ביצועים (Indexes)
+
+לצורך אופטימיזציה של ביצועי המערכת על טבלאות הטרנזקציות והמלאי הגדולות (המכילות מעל 20,000 רשומות), הוספנו 3 אינדקסים על עמודות המשתתפות בתדירות גבוהה בתנאי סינון (`WHERE`) ומיון (`ORDER BY`). בדקנו את תוכנית הביצוע (`EXPLAIN ANALYZE`) לפני ואחרי יצירת כל אינדקס:
+
+### אינדקס 1: אינדקס על מזהה בקשה (`request_id`) בטבלת `dispense_log`
+* **מוטיבציה ותועלת:** יומן הניפוקים מקשר בין מנות דם לבקשות. חיפוש מהיר לפי `request_id` חיוני כדי לבדוק בזמן אמת כמה מנות כבר נופקו עבור בקשה מסוימת מבלי לסרוק את כל הטבלה.
+* **ניתוח תוצאות:** לפני האינדקס המנוע ביצע סריקה סדרתית מלאה (`Seq Scan`), קרא 167 בלוקים מהזיכרון וסינן החוצה 19,968 שורות (זמן ריצה: `1.627 ms`)[cite: 16]. לאחר יצירת האינדקס, המנוע עבר ל-`Index Only Scan` (ללא גישה לטבלה עצמה - `Heap Fetches: 0`), קרא בלוק בודד (`shared hit=1`) וזמן הריצה צנח ל-**`0.528 ms`** (שיפור של פי 3)[cite: 20].
+
+```sql
+CREATE INDEX idx_dispense_request_id ON dispense_log (request_id);
+```
+**לפני הוספת האינדקס:**
+<img src="../StageB/screenshots/idx1_before.png" width="600" />
+
+**אחרי הוספת האינדקס:**
+<img src="../StageB/screenshots/idx1_after.png" width="600" />
+
+---
+
+### אינדקס 2: אינדקס על מק"ט מנת דם (`unit_id`) בטבלת `dispense_log`
+* **מוטיבציה ותועלת:** בדיקה מיידית האם מנת דם פיזית (`unit_id`) כבר נופקה בעבר (למניעת כפילויות ניפוק ולווידוא סטטוס המנה).
+* **ניתוח תוצאות:** לפני הוספת האינדקס התבצעה סריקה מלאה (`Seq Scan`) על כל טבלת הניפוקים בזמן ריצה של **`117.997 ms`**[cite: 18]. לאחר הוספת האינדקס, המנוע השתמש ב-`Index Only Scan` עם גישה לבלוק זיכרון בודד, וזמן הריצה ירד ל-**`2.597 ms`** בלבד (שיפור של מעל 97%!)[cite: 21].
+
+```sql
+CREATE INDEX idx_dispense_unit_id ON dispense_log (unit_id);
+```
+**לפני הוספת האינדקס:**
+<img src="../StageB/screenshots/idx2_before.png" width="600" />
+
+**אחרי הוספת האינדקס:**
+<img src="../StageB/screenshots/idx2_after.png" width="600" />
+
+---
+
+### אינדקס 3: אינדקס על תאריך תפוגה (`expiration_date`) בטבלת `blood_inventory`
+* **מוטיבציה ותועלת:** מסך הדאשבורד מריץ באופן שוטף שאילתות לאיתור מנות דם זמינות שפגות תוקף בימים הקרובים וממיין אותן לפי דחיפות.
+* **ניתוח תוצאות:** לפני האינדקס התבצעה סריקה מלאה של טבלת המלאי (`Seq Scan`, קריאת 282 בלוקים וסינון 19,945 שורות) ולאחריה מיון בזיכרון (`Sort Method: quicksort`), בזמן ריצה של **`7.812 ms`**[cite: 17]. לאחר יצירת האינדקס, המנוע ביצע `Index Scan` ישירות על טווח התאריכים הממוין (חסך לחלוטין את שלב ה-Sort!), וזמן הריצה ירד ל-**`2.920 ms`**[cite: 22].
+
+```sql
+CREATE INDEX idx_blood_inventory_expiry ON blood_inventory (expiration_date);
+```
+**לפני הוספת האינדקס:**
+<img src="../StageB/screenshots/idx3_before.png" width="600" />
+
+**אחרי הוספת האינדקס:**
+<img src="../StageB/screenshots/idx3_after.png" width="600" />
+
+---
+
+## 7. טרנזקציות (ROLLBACK & COMMIT)
+
+### א. הדגמת ביטול שינויים (ROLLBACK)
+ביצוע עדכון למספר הטלפון של מחלקה בתוך טרנזקציה (`BEGIN`), בדיקת השינוי הזמני, ולאחר מכן ביטולו באמצעות `ROLLBACK` והחזרת מסד הנתונים למצבו המקורי.
+```sql
+BEGIN;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+UPDATE wards SET contact_phone = '000-0000000' WHERE ward_id = 1;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+ROLLBACK;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+```
+**1. לפני העדכון:**
+<img src="../StageB/screenshots/rb_1_before.png" width="500" />
+
+**2. לאחר העדכון (לפני ROLLBACK):**
+<img src="../StageB/screenshots/rb_2_updated.png" width="500" />
+
+**3. לאחר פקודת ROLLBACK (הנתונים חזרו לקדמותם):**
+<img src="../StageB/screenshots/rb_3_after.png" width="500" />
+
+---
+
+### ב. הדגמת שמירת שינויים (COMMIT)
+ביצוע עדכון בתוך טרנזקציה ושמירתו הקבועה במסד הנתונים באמצעות פקודת `COMMIT`.
+```sql
+BEGIN;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+UPDATE wards SET contact_phone = '04-8889999' WHERE ward_id = 1;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+COMMIT;
+SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
+```
+**1. לפני העדכון:**
+<img src="../StageB/screenshots/cm_1_before.png" width="500" />
+
+**2. לאחר העדכון (לפני COMMIT):**
+<img src="../StageB/screenshots/cm_2_updated.png" width="500" />
+
+**3. לאחר פקודת COMMIT (השינוי נשמר קבוע):**
+<img src="../StageB/screenshots/cm_3_after.png" width="500" />
+
+---
+
+## 8. אילוצים (Constraints)
+
+לצורך שמירה על שלמות הנתונים ואכיפת חוקים עסקיים ברמת מסד הנתונים, הוספנו 3 אילוצי בדיקה (`CHECK`) חדשים ובדקנו כל אחד מהם באמצעות ניסיון הכנסת רשומה שגויה (`INSERT`):
+
+### אילוץ 1: תאריך תפוגה מאוחר מתאריך האיסוף (`blood_inventory`)
+* **מוטיבציה ותועלת:** מניעת הזנת מנות דם שתוקפן פג עוד לפני שנאספו, ושמירה על אמינות לוגית של חיי המדף במלאי.
+```sql
+ALTER TABLE blood_inventory
+ADD CONSTRAINT chk_expiry_after_collection
+CHECK (expiration_date > collection_date);
+```
+**ניסיון הכנסת נתון שגוי והודעת השגיאה שהתקבלה:**
+<img src="../StageB/screenshots/chk1_err.png" width="600" />
+
+---
+
+### אילוץ 2: כמות מנות חיובית בבקשת דם (`blood_requests`)
+* **מוטיבציה ותועלת:** מניעת פתיחת בקשות דם עם כמות 0 או כמות שלילית שתשבש את חישובי המלאי והביקוש במחלקות.
+```sql
+ALTER TABLE blood_requests
+ADD CONSTRAINT chk_positive_quantity
+CHECK (quantity > 0);
+```
+**ניסיון הכנסת נתון שגוי והודעת השגיאה שהתקבלה:**
+<img src="../StageB/screenshots/chk2_err.png" width="600" />
+
+---
+
+### אילוץ 3: תקינות ערך גורם Rh (`donor`)
+* **מוטיבציה ותועלת:** הבטחת שלמות הנתונים הרפואיים של התורמים כך שניתן יהיה להזין רק `+` או `-` ללא תווים שגויים.
+```sql
+ALTER TABLE donor
+ADD CONSTRAINT chk_valid_rh_factor
+CHECK (rh_factor IN ('+', '-'));
+```
+**ניסיון הכנסת נתון שגוי והודעת השגיאה שהתקבלה:**
+<img src="../StageB/screenshots/chk3_err.png" width="600" />
