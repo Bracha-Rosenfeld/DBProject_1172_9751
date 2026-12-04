@@ -109,8 +109,8 @@
 
 ## 4. עיצוב בסיס הנתונים (ERD & DSD)
 
-![תרשים ERD](ERD.png)
-![תרשים DSD](DSD.png)
+![תרשים ERD](/StageA/ERD.png)
+![תרשים DSD](/StageA/DSD.png)
 
 ## 5. שאילתות
 
