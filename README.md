@@ -502,10 +502,10 @@ WHERE br.urgency_level IN ('Stat', 'Emergency')
 CREATE INDEX idx_dispense_request_id ON dispense_log (request_id);
 ```
 **לפני הוספת האינדקס:**
-<img src="../StageB/screenshots/idx1_before.png" width="600" />
+<img src="/StageB/screenshots/idx1_before.png" width="600" />
 
 **אחרי הוספת האינדקס:**
-<img src="../StageB/screenshots/idx1_after.png" width="600" />
+<img src="/StageB/screenshots/idx1_after.png" width="600" />
 
 ---
 
@@ -517,10 +517,10 @@ CREATE INDEX idx_dispense_request_id ON dispense_log (request_id);
 CREATE INDEX idx_dispense_unit_id ON dispense_log (unit_id);
 ```
 **לפני הוספת האינדקס:**
-<img src="../StageB/screenshots/idx2_before.png" width="600" />
+<img src="/StageB/screenshots/idx2_before.png" width="600" />
 
 **אחרי הוספת האינדקס:**
-<img src="../StageB/screenshots/idx2_after.png" width="600" />
+<img src="/StageB/screenshots/idx2_after.png" width="600" />
 
 ---
 
@@ -532,10 +532,10 @@ CREATE INDEX idx_dispense_unit_id ON dispense_log (unit_id);
 CREATE INDEX idx_blood_inventory_expiry ON blood_inventory (expiration_date);
 ```
 **לפני הוספת האינדקס:**
-<img src="../StageB/screenshots/idx3_before.png" width="600" />
+<img src="/StageB/screenshots/idx3_before.png" width="600" />
 
 **אחרי הוספת האינדקס:**
-<img src="../StageB/screenshots/idx3_after.png" width="600" />
+<img src="/StageB/screenshots/idx3_after.png" width="600" />
 
 ---
 
@@ -552,13 +552,13 @@ ROLLBACK;
 SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
 ```
 **1. לפני העדכון:**
-<img src="../StageB/screenshots/rb_1_before.png" width="500" />
+<img src="/StageB/screenshots/rb_1_before.png" width="500" />
 
 **2. לאחר העדכון (לפני ROLLBACK):**
-<img src="../StageB/screenshots/rb_2_updated.png" width="500" />
+<img src="/StageB/screenshots/rb_2_updated.png" width="500" />
 
 **3. לאחר פקודת ROLLBACK (הנתונים חזרו לקדמותם):**
-<img src="../StageB/screenshots/rb_3_after.png" width="500" />
+<img src="/StageB/screenshots/rb_3_after.png" width="500" />
 
 ---
 
@@ -573,13 +573,13 @@ COMMIT;
 SELECT ward_id, ward_name, contact_phone FROM wards WHERE ward_id = 1;
 ```
 **1. לפני העדכון:**
-<img src="../StageB/screenshots/cm_1_before.png" width="500" />
+<img src="/StageB/screenshots/cm_1_before.png" width="500" />
 
 **2. לאחר העדכון (לפני COMMIT):**
-<img src="../StageB/screenshots/cm_2_updated.png" width="500" />
+<img src="/StageB/screenshots/cm_2_updated.png" width="500" />
 
 **3. לאחר פקודת COMMIT (השינוי נשמר קבוע):**
-<img src="../StageB/screenshots/cm_3_after.png" width="500" />
+<img src="/StageB/screenshots/cm_3_after.png" width="500" />
 
 ---
 
@@ -595,7 +595,7 @@ ADD CONSTRAINT chk_expiry_after_collection
 CHECK (expiration_date > collection_date);
 ```
 **ניסיון הכנסת נתון שגוי והודעת השגיאה שהתקבלה:**
-<img src="../StageB/screenshots/chk1_err.png" width="600" />
+<img src="/StageB/screenshots/chk1_err.png" width="600" />
 
 ---
 
@@ -607,7 +607,7 @@ ADD CONSTRAINT chk_positive_quantity
 CHECK (quantity > 0);
 ```
 **ניסיון הכנסת נתון שגוי והודעת השגיאה שהתקבלה:**
-<img src="../StageB/screenshots/chk2_err.png" width="600" />
+<img src="/StageB/screenshots/chk2_err.png" width="600" />
 
 ---
 
@@ -619,4 +619,4 @@ ADD CONSTRAINT chk_valid_rh_factor
 CHECK (rh_factor IN ('+', '-'));
 ```
 **ניסיון הכנסת נתון שגוי והודעת השגיאה שהתקבלה:**
-<img src="../StageB/screenshots/chk3_err.png" width="600" />
+<img src="/StageB/screenshots/chk3_err.png" width="600" />
