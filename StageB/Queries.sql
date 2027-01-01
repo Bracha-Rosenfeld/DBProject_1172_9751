@@ -1,3 +1,4 @@
+SET search_path TO public;
 -- Query 1: Retrieve detailed dispense records for 'Stat' urgency requests, ordered by year and month.
 
 -- use JOIN

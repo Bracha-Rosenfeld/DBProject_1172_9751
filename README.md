@@ -712,15 +712,11 @@ CHECK (rh_factor IN ('+', '-'));
 
 ![תרשים ERD משולב](/StageC/integrated_erd.png)
 
-*(הערה: יש לעדכן את נתיב התמונה בהתאם למיקום הקובץ בריפוזיטורי)*
-
 ---
 
 ### ה. ביצוע האינטגרציה בפועל (`Integrate.sql`)
 * הקובץ `Integrate.sql` יצר ב-`public` את 6 הטבלאות החדשות מ-`stage3`, שדרג במקום את `wards` → `department` ואת `staff` → `employee` באמצעות פקודות `ALTER TABLE`, העביר את כלל הנתונים תוך שמירה על מפתחות ייחודיים (Offsets), וחיבר מחדש את כלל המפתחות הזרים (`FOREIGN KEY`).
 * כל התהליך עטוף בטרנזקציה (`BEGIN; ... COMMIT;`) כדי להבטיח שלמות נתונים ואפשרות שחזור מלאה במקרה של שגיאה.
-
-*(כאן מומלץ לצרף צילום מסך של עץ הטבלאות ב-`public` לאחר ההרצה)*
 
 ---
 
@@ -730,11 +726,26 @@ CHECK (rh_factor IN ('+', '-'));
 2. **בדיקת מקורות הנתונים בטבלאות המאוחדות:** וידאנו כי ב-`department` (סה"כ 1,000 רשומות) וב-`employee` (סה"כ 1,305 רשומות) מופיעים יחד נתוני שתי המערכות (`public` ו-`stage3`).
 3. **שאילתת אינטגרציה חוצת-מערכות:** הרצנו `JOIN` המחבר בין `public.dispense_log` (בנק הדם) לבין `public.role` (משאבי אנוש) דרך טבלת `public.employee` המאוחדת.
 
-*(כאן יש להדביק צילומי מסך של תוצאות 3 הבדיקות)*
-
 ---
 
 ### ז. בדיקות רגרסיה (שלב ב' על בסיס הנתונים המשולב)
-בהתאם להנחיות, הרצנו מחדש את השאילתות משלב ב' על סכמת `public` המשולבת (תוך עדכון השמות `wards` → `department` ו-`staff` → `employee`), ווידאנו שכולן ממשיכות לרוץ בהצלחה ולהחזיר תוצאות תקינות.
+בהתאם להנחיות, הרצנו מחדש את כלל שאילתות ה-`SELECT` משלב ב' על סכמת `public` המשולבת ווידאנו כי כולן ממשיכות לרוץ בהצלחה ולהחזיר תוצאות תקינות.
 
-*(כאן יש להדביק צילומי מסך של הרצת השאילתות המעודכנות)*
+כדי לשמור על **תאימות לאחור (Backward Compatibility)** ולמנוע שכתוב מיותר של שאילתות קיימות בעקבות שינוי השמות במיזוג (`wards` → `department`, `staff` → `employee` ונרמול `role_title` לטבלת `role`), הגדרנו שני **מבטים (Views)** בסכמת `public` המדמים את המבנה הישן ומפנים מאחורי הקלעים אל הטבלאות המאוחדות החדשות:
+
+```sql
+CREATE OR REPLACE VIEW public.wards AS
+SELECT 
+    department_id AS ward_id,
+    department_name AS ward_name,
+    phone AS contact_phone
+FROM public.department;
+
+CREATE OR REPLACE VIEW public.staff AS
+SELECT 
+    e.employee_id AS staff_id,
+    e.first_name,
+    e.last_name,
+    r.role_name AS role_title
+FROM public.employee e
+LEFT JOIN public.role r ON e.role_id = r.role_id;
